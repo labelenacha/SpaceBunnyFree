@@ -52,6 +52,26 @@
       "sprites/celebrate_0.png",
       "sprites/celebrate_1.png",
       "sprites/celebrate_2.png"
+    ],
+    "burrowin": [
+      "sprites/burrowin_0.png",
+      "sprites/burrowin_1.png",
+      "sprites/burrowin_2.png",
+      "sprites/burrowin_3.png",
+      "sprites/burrowin_4.png"
+    ],
+    "burrowout": [
+      "sprites/burrowout_0.png",
+      "sprites/burrowout_1.png",
+      "sprites/burrowout_2.png",
+      "sprites/burrowout_3.png",
+      "sprites/burrowout_4.png"
     ]
+  },
+  "burrow": {
+    "frameWidth": 205,
+    "frameHeight": 173,
+    "bunnyOffsetIn": -52,
+    "bunnyOffsetOut": -51
   }
 }

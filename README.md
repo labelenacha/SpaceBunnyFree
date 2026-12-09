@@ -16,7 +16,8 @@ MVP hecho con **Tauri 2 + TypeScript + PixiJS** (enfoque inspirado en
 - La ventana es transparente, siempre encima y deja pasar los clics a lo que hay
   debajo, salvo cuando el cursor está sobre el conejo.
 - **Actividades**: saltar, disparar el láser, subir una escalera (que aparece y
-  desaparece), volar con el jetpack, agacharse, caminar agachado y celebrar.
+  desaparece), volar con el jetpack, agacharse, caminar agachado, celebrar y
+  esconderse en su madriguera (sale solo al rato, o con un clic).
   Las hace al azar según la frecuencia elegida (Nunca / Baja / Media / Alta).
 - **Clic derecho** sobre el conejo: menú para elegir una actividad al instante,
   cambiar la frecuencia de actividades al azar o salir.
@@ -43,6 +44,8 @@ npm run tauri build    # ejecutable + instalador en src-tauri/target/release
 frames con fondo transparente en `public/sprites/` (más `manifest.json`).
 El icono de la app sale del logo: `npx tauri icon assets/logo.png`.
 El orden de las animaciones está en `LAYOUT` dentro de `tools/slice-sprites.mjs`.
+`assets/burrow.png` (madriguera) se recorta con `tools/slice-burrow.mjs`, que
+alinea los frames para que el cráter quede quieto.
 
 ## Estructura
 

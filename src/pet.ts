@@ -7,7 +7,7 @@ type Manifest = {
 };
 
 /** Actividades que se pueden pedir desde el menú o que salen al azar. */
-export type Activity = "jump" | "attack" | "climb" | "jetpack" | "crouch" | "crawl" | "celebrate";
+export type Activity = "jump" | "attack" | "climb" | "jetpack" | "crouch" | "crawl" | "celebrate" | "burrow";
 
 export const ACTIVITIES: { id: Activity; label: string }[] = [
   { id: "jump", label: "Saltar" },
@@ -17,6 +17,7 @@ export const ACTIVITIES: { id: Activity; label: string }[] = [
   { id: "crouch", label: "Agacharse" },
   { id: "crawl", label: "Caminar agachado" },
   { id: "celebrate", label: "Celebrar" },
+  { id: "burrow", label: "Esconderse en la madriguera" },
 ];
 
 /** Probabilidad de que, al terminar un descanso, haga una actividad al azar. */
@@ -30,7 +31,14 @@ export const FREQUENCIES: { id: Frequency; label: string; chance: number }[] = [
 
 type State =
   | "idle" | "wave" | "walk" | "drag" | "fall" | "land" | "react"
-  | "jump" | "attack" | "climb" | "jetpack" | "crouch" | "crawl";
+  | "jump" | "attack" | "climb" | "jetpack" | "crouch" | "crawl"
+  | "burrowIn" | "hidden" | "burrowOut";
+
+// Madriguera: cada paso es un frame (burrowin_N / burrowout_N) y cuánto dura.
+// Entre paso y paso hay un fundido cruzado para que no salte.
+const BURROW_IN = [["burrowin_0", 0.4], ["burrowin_1", 0.32], ["burrowin_2", 0.32], ["burrowin_3", 0.4], ["burrowin_4", 0.3]] as const;
+const BURROW_OUT = [["burrowout_0", 0.35], ["burrowout_1", 0.3], ["burrowout_2", 0.3], ["burrowout_3", 0.35], ["burrowout_4", 0.55]] as const;
+const BURROW_FADE = 0.12;
 
 const SCALE = 1;
 const WALK_SPEED = 70; // px/s
@@ -60,6 +68,9 @@ const ANIMS: Record<State, { frames: string[]; fps: number }> = {
   jetpack: { frames: ["jetpack_0", "jetpack_1", "jetpack_2"], fps: 10 },
   crouch: { frames: ["crouch_0"], fps: 1 },
   crawl: { frames: ["crouch_0"], fps: 1 },
+  burrowIn: { frames: ["burrowin_0"], fps: 1 },
+  hidden: { frames: ["burrowin_4"], fps: 1 },
+  burrowOut: { frames: ["burrowout_0"], fps: 1 },
 };
 
 // Escalera: posición de los largueros respecto al centro del sprite de escalar
@@ -132,11 +143,19 @@ export class Pet {
   private bolts: Bolt[] = [];
   private jetAltitude = 0;
   private jetEnd = 0;
+  private burrowOffsetIn = -52; // dónde está el conejo respecto al cráter (px)
+  private burrowOffsetOut = -51;
+  private step = 0; // paso actual de la secuencia de la madriguera
 
   constructor(private bounds: () => { width: number; height: number }) {}
 
   async load() {
-    const manifest: Manifest = await (await fetch("sprites/manifest.json")).json();
+    const manifest: Manifest & { burrow?: { bunnyOffsetIn: number; bunnyOffsetOut: number } } =
+      await (await fetch("sprites/manifest.json")).json();
+    if (manifest.burrow) {
+      this.burrowOffsetIn = manifest.burrow.bunnyOffsetIn * SCALE;
+      this.burrowOffsetOut = manifest.burrow.bunnyOffsetOut * SCALE;
+    }
     this.frameW = manifest.frameWidth * SCALE;
     this.frameH = manifest.frameHeight * SCALE;
     const byName: Record<string, string> = {};
@@ -180,6 +199,10 @@ export class Pet {
     return x >= this.x - halfW && x <= this.x + halfW && y >= py - this.frameH * 0.92 && y <= py;
   }
 
+  isHidden() {
+    return this.state === "hidden";
+  }
+
   setFrequency(f: Frequency) {
     this.chance = FREQUENCIES.find((q) => q.id === f)?.chance ?? 0.35;
   }
@@ -187,6 +210,17 @@ export class Pet {
   /** Empieza una actividad ya mismo (desde el menú de clic derecho). */
   doActivity(a: Activity) {
     if (!this.sprite || this.state === "drag") return;
+    if (this.state === "burrowIn" || this.state === "burrowOut") return; // que termine primero
+    if (this.state === "hidden") {
+      // Ya está escondido: cualquier actividad lo hace salir primero.
+      this.setState("burrowOut");
+      return;
+    }
+    if (a === "burrow") {
+      if (this.state === "fall" || this.state === "jetpack" || this.state === "climb" || this.state === "jump") return;
+      this.setState("burrowIn");
+      return;
+    }
     // En el aire no tiene sentido empezar otra cosa: primero cae.
     if (this.state === "fall" || this.state === "jetpack" || this.state === "climb") this.cleanup();
     this.setState(a === "celebrate" ? "react" : a);
@@ -272,6 +306,28 @@ export class Pet {
         else if (this.x > width * 0.75) this.dir = -1;
         break;
 
+      // Madriguera: a partir de aquí x es el centro del cráter, no el del conejo.
+      // Se coloca para que el conejo del primer frame quede donde estaba.
+      case "burrowIn": {
+        // Si el cráter quedaría fuera de la pantalla, mira hacia el otro lado.
+        const cx = this.x - this.burrowOffsetIn * this.dir;
+        if (cx < this.frameW * 0.75 || cx > width - this.frameW * 0.75) this.dir *= -1;
+        this.facing.scale.x = this.dir;
+        this.x -= this.burrowOffsetIn * this.dir;
+        this.step = 0;
+        this.timer = BURROW_IN[0][1];
+        break;
+      }
+      case "hidden":
+        this.timer = rand(5, 10);
+        this.squash.kick(-0.08);
+        break;
+      case "burrowOut":
+        this.step = 0;
+        this.timer = BURROW_OUT[0][1];
+        this.squash.kick(0.08);
+        break;
+
       case "crouch": this.timer = rand(2, 3.5); this.squash.kick(-0.1); break;
       case "crawl":
         this.timer = rand(3, 5);
@@ -300,8 +356,7 @@ export class Pet {
       case "idle":
         if ((this.timer -= dt) <= 0) {
           if (Math.random() < this.chance) {
-            const a = pick(ACTIVITIES).id;
-            this.setState(a === "celebrate" ? "react" : a);
+            this.doActivity(pick(ACTIVITIES).id);
           } else {
             const r = Math.random();
             this.setState(r < 0.6 ? "walk" : r < 0.8 ? "wave" : "idle");
@@ -432,6 +487,29 @@ export class Pet {
         break;
       }
 
+      case "burrowIn":
+      case "burrowOut": {
+        const seq = this.state === "burrowIn" ? BURROW_IN : BURROW_OUT;
+        if ((this.timer -= dt) <= 0) {
+          this.step++;
+          if (this.step < seq.length) {
+            this.timer = seq[this.step][1];
+            this.frames([seq[this.step][0]], 1, true);
+            this.squash.kick(this.state === "burrowIn" ? -0.06 : 0.06);
+          } else if (this.state === "burrowIn") {
+            this.setState("hidden");
+          } else {
+            // Vuelve a ser el conejo normal, donde estaba en el último frame.
+            this.x += this.burrowOffsetOut * this.dir;
+            this.setState("idle");
+          }
+        }
+        break;
+      }
+      case "hidden":
+        if ((this.timer -= dt) <= 0) this.setState("burrowOut");
+        break;
+
       case "crawl":
         this.x += this.dir * CRAWL_SPEED * smooth(clamp(this.stateTime / 0.3, 0, 1)) * dt;
         turnAtEdges();
@@ -443,8 +521,9 @@ export class Pet {
     // Por si cambia el tamaño de la ventana, o algo lo deja flotando.
     const airborne = this.state === "drag" || this.state === "fall" || this.state === "jump" ||
       this.state === "climb" || this.state === "jetpack";
+    const inBurrow = this.state === "burrowIn" || this.state === "hidden" || this.state === "burrowOut";
     if (this.state !== "drag") {
-      this.x = clamp(this.x, minX, maxX);
+      if (!inBurrow) this.x = clamp(this.x, minX, maxX); // en la madriguera x es el cráter
       if (!airborne && this.y !== ground) {
         if (this.y < ground) this.setState("fall");
         else this.y = ground;
@@ -548,6 +627,9 @@ export class Pet {
   }
 
   private onDown(x: number, y: number) {
+    // En la madriguera no se puede agarrar: un clic estando escondido lo hace salir.
+    if (this.state === "hidden") { this.setState("burrowOut"); return; }
+    if (this.state === "burrowIn" || this.state === "burrowOut") return;
     this.downAt = { x, y };
     this.lastPointer = { x, y, t: performance.now() };
     this.pointerVx = 0;

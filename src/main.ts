@@ -74,7 +74,10 @@ window.addEventListener("contextmenu", async (e) => {
   });
   const menu = await Menu.new({
     items: [
-      ...ACTIVITIES.map((a) => ({ text: a.label, action: () => pet.doActivity(a.id) })),
+      ...ACTIVITIES.map((a) => ({
+        text: a.id === "burrow" && pet.isHidden() ? "Salir de la madriguera" : a.label,
+        action: () => pet.doActivity(a.id),
+      })),
       await PredefinedMenuItem.new({ item: "Separator" }),
       freqMenu,
       await PredefinedMenuItem.new({ item: "Separator" }),

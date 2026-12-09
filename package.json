@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "tauri": "tauri",
-    "sprites": "node tools/slice-sprites.mjs"
+    "sprites": "node tools/slice-sprites.mjs && node tools/slice-burrow.mjs",
+    "sprites:burrow": "node tools/slice-burrow.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
