@@ -34,11 +34,14 @@ type State =
   | "jump" | "attack" | "climb" | "jetpack" | "crouch" | "crawl"
   | "burrowIn" | "hidden" | "burrowOut";
 
-// Madriguera: cada paso es un frame (burrowin_N / burrowout_N) y cuánto dura.
-// Entre paso y paso hay un fundido cruzado para que no salte.
-const BURROW_IN = [["burrowin_0", 0.4], ["burrowin_1", 0.32], ["burrowin_2", 0.32], ["burrowin_3", 0.4], ["burrowin_4", 0.3]] as const;
-const BURROW_OUT = [["burrowout_0", 0.35], ["burrowout_1", 0.3], ["burrowout_2", 0.3], ["burrowout_3", 0.35], ["burrowout_4", 0.55]] as const;
-const BURROW_FADE = 0.12;
+// Madriguera (hoja de 50 frames, burrow_0..burrow_49 = frames 1..50 de la hoja):
+// entrar = frames 1-26 (acercarse, lanzarse, bajar, portal), escondido = frame 28
+// (cráter vacío), salir = frame 27 ("!") y 29-50 (asomarse, saltar, celebrar).
+const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => `burrow_${a + i}`);
+const BURROW_IN = range(0, 25);
+const BURROW_HIDDEN = ["burrow_27"];
+const BURROW_OUT = ["burrow_26", ...range(28, 49)];
+const BURROW_FPS = 14;
 
 const SCALE = 1;
 const WALK_SPEED = 70; // px/s
@@ -68,9 +71,9 @@ const ANIMS: Record<State, { frames: string[]; fps: number }> = {
   jetpack: { frames: ["jetpack_0", "jetpack_1", "jetpack_2"], fps: 10 },
   crouch: { frames: ["crouch_0"], fps: 1 },
   crawl: { frames: ["crouch_0"], fps: 1 },
-  burrowIn: { frames: ["burrowin_0"], fps: 1 },
-  hidden: { frames: ["burrowin_4"], fps: 1 },
-  burrowOut: { frames: ["burrowout_0"], fps: 1 },
+  burrowIn: { frames: BURROW_IN, fps: BURROW_FPS },
+  hidden: { frames: BURROW_HIDDEN, fps: 1 },
+  burrowOut: { frames: BURROW_OUT, fps: BURROW_FPS },
 };
 
 // Escalera: posición de los largueros respecto al centro del sprite de escalar
@@ -145,7 +148,6 @@ export class Pet {
   private jetEnd = 0;
   private burrowOffsetIn = -52; // dónde está el conejo respecto al cráter (px)
   private burrowOffsetOut = -51;
-  private step = 0; // paso actual de la secuencia de la madriguera
 
   constructor(private bounds: () => { width: number; height: number }) {}
 
@@ -314,18 +316,16 @@ export class Pet {
         if (cx < this.frameW * 0.75 || cx > width - this.frameW * 0.75) this.dir *= -1;
         this.facing.scale.x = this.dir;
         this.x -= this.burrowOffsetIn * this.dir;
-        this.step = 0;
-        this.timer = BURROW_IN[0][1];
+        this.sprite.loop = false;
+        this.timer = BURROW_IN.length / BURROW_FPS;
         break;
       }
       case "hidden":
         this.timer = rand(5, 10);
-        this.squash.kick(-0.08);
         break;
       case "burrowOut":
-        this.step = 0;
-        this.timer = BURROW_OUT[0][1];
-        this.squash.kick(0.08);
+        this.sprite.loop = false;
+        this.timer = BURROW_OUT.length / BURROW_FPS + 0.25; // se queda un instante celebrando
         break;
 
       case "crouch": this.timer = rand(2, 3.5); this.squash.kick(-0.1); break;
@@ -489,14 +489,9 @@ export class Pet {
 
       case "burrowIn":
       case "burrowOut": {
-        const seq = this.state === "burrowIn" ? BURROW_IN : BURROW_OUT;
+        // Los frames ya traen el movimiento: solo hay que esperar a que terminen.
         if ((this.timer -= dt) <= 0) {
-          this.step++;
-          if (this.step < seq.length) {
-            this.timer = seq[this.step][1];
-            this.frames([seq[this.step][0]], 1, true);
-            this.squash.kick(this.state === "burrowIn" ? -0.06 : 0.06);
-          } else if (this.state === "burrowIn") {
+          if (this.state === "burrowIn") {
             this.setState("hidden");
           } else {
             // Vuelve a ser el conejo normal, donde estaba en el último frame.
