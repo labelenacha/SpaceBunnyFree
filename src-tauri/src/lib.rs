@@ -12,10 +12,16 @@ fn cursor_position(window: WebviewWindow) -> Result<(f64, f64), String> {
     Ok((p.x, p.y))
 }
 
+/// Cierra la app (opción "Salir" del menú de clic derecho).
+#[tauri::command]
+fn quit(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![cursor_position])
+        .invoke_handler(tauri::generate_handler![cursor_position, quit])
         .setup(|app| {
             let win = app
                 .get_webview_window("main")

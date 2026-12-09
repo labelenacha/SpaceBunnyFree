@@ -15,7 +15,12 @@ MVP hecho con **Tauri 2 + TypeScript + PixiJS** (enfoque inspirado en
 - **Clic** sobre él: celebra.
 - La ventana es transparente, siempre encima y deja pasar los clics a lo que hay
   debajo, salvo cuando el cursor está sobre el conejo.
-- Para cerrarlo: icono del conejo en la bandeja del sistema → **Salir**.
+- **Actividades**: saltar, disparar el láser, subir una escalera (que aparece y
+  desaparece), volar con el jetpack, agacharse, caminar agachado y celebrar.
+  Las hace al azar según la frecuencia elegida (Nunca / Baja / Media / Alta).
+- **Clic derecho** sobre el conejo: menú para elegir una actividad al instante,
+  cambiar la frecuencia de actividades al azar o salir.
+- Para cerrarlo: clic derecho → **Salir**, o el icono de la bandeja del sistema.
 
 ## Requisitos (Windows)
 
