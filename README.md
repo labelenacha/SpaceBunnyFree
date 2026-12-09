@@ -1,0 +1,45 @@
+# SpaceBunny 🐰🚀
+
+Mascota de escritorio: un conejo astronauta que vive encima de tus ventanas.
+MVP hecho con **Tauri 2 + TypeScript + PixiJS** (enfoque inspirado en
+[WindowPet](https://github.com/SeakMengs/WindowPet), MIT).
+
+## Qué hace (MVP)
+
+- Se queda quieto (respira / saluda de vez en cuando).
+- Camina de un lado a otro de la pantalla y se da la vuelta en los bordes.
+- Se puede **arrastrar** con el ratón; al soltarlo **cae** con gravedad y, si
+  cae de alto, se queda tirado un momento.
+- **Clic** sobre él: celebra.
+- La ventana es transparente, siempre encima y deja pasar los clics a lo que hay
+  debajo, salvo cuando el cursor está sobre el conejo.
+- Para cerrarlo: icono del conejo en la bandeja del sistema → **Salir**.
+
+## Requisitos (Windows)
+
+- [Node.js](https://nodejs.org/) LTS
+- [Rust](https://rustup.rs/) (toolchain `stable-x86_64-pc-windows-msvc`)
+- Visual Studio Build Tools con "Desarrollo para el escritorio con C++"
+- WebView2 (ya viene con Windows 11)
+
+## Uso
+
+```powershell
+npm install
+npm run tauri dev      # modo desarrollo con recarga
+npm run tauri build    # ejecutable + instalador en src-tauri/target/release
+```
+
+## Sprites
+
+`assets/spritesheet.webp` es la hoja original. `npm run sprites` la recorta en
+frames con fondo transparente en `public/sprites/` (más `manifest.json`), y
+genera `assets/icon-source.png` para el icono (`npx tauri icon assets/icon-source.png`).
+El orden de las animaciones está en `LAYOUT` dentro de `tools/slice-sprites.mjs`.
+
+## Estructura
+
+- `src/pet.ts`: máquina de estados del conejo (idle, walk, drag, fall, land, react).
+- `src/main.ts`: arranca PixiJS y gestiona el click-through.
+- `src-tauri/src/lib.rs`: ventana a pantalla completa del área de trabajo, bandeja
+  del sistema y el comando `cursor_position`.

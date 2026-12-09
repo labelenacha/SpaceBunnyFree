@@ -1,0 +1,57 @@
+{
+  "frameWidth": 138,
+  "frameHeight": 153,
+  "animations": {
+    "idle": [
+      "sprites/idle_0.png",
+      "sprites/idle_1.png",
+      "sprites/idle_2.png"
+    ],
+    "walk": [
+      "sprites/walk_0.png",
+      "sprites/walk_1.png",
+      "sprites/walk_2.png",
+      "sprites/walk_3.png"
+    ],
+    "jump": [
+      "sprites/jump_0.png",
+      "sprites/jump_1.png",
+      "sprites/jump_2.png"
+    ],
+    "fall": [
+      "sprites/fall_0.png",
+      "sprites/fall_1.png"
+    ],
+    "jetpack": [
+      "sprites/jetpack_0.png",
+      "sprites/jetpack_1.png",
+      "sprites/jetpack_2.png"
+    ],
+    "attack": [
+      "sprites/attack_0.png",
+      "sprites/attack_1.png",
+      "sprites/attack_2.png"
+    ],
+    "hit": [
+      "sprites/hit_0.png",
+      "sprites/hit_1.png"
+    ],
+    "death": [
+      "sprites/death_0.png",
+      "sprites/death_1.png"
+    ],
+    "climb": [
+      "sprites/climb_0.png",
+      "sprites/climb_1.png"
+    ],
+    "crouch": [
+      "sprites/crouch_0.png",
+      "sprites/crouch_1.png"
+    ],
+    "celebrate": [
+      "sprites/celebrate_0.png",
+      "sprites/celebrate_1.png",
+      "sprites/celebrate_2.png"
+    ]
+  }
+}
