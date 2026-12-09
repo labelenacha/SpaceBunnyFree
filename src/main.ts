@@ -4,7 +4,15 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Pet } from "./pet";
 
 const app = new Application();
-await app.init({ backgroundAlpha: 0, resizeTo: window, antialias: true });
+await app.init({
+  backgroundAlpha: 0,
+  resizeTo: window,
+  antialias: true,
+  // Nitidez: dibuja a la densidad real de la pantalla y en píxeles enteros.
+  resolution: window.devicePixelRatio || 1,
+  autoDensity: true,
+  roundPixels: true,
+});
 document.body.appendChild(app.canvas);
 
 const pet = new Pet(() => ({ width: app.screen.width, height: app.screen.height }));

@@ -9,6 +9,9 @@
 // 4. Ordena los frames por fila y por x, y les asigna la animación según la hoja.
 // 5. Quita el fondo con un relleno desde los bordes de cada recorte, para que los
 //    contornos oscuros dentro del conejo no se vuelvan transparentes.
+//    Luego limpia el borde: apertura morfológica (quita puntitos), elimina
+//    huecos negros cerrados y dibuja un contorno uniforme color tinta con
+//    antialias, en lugar del borde punteado que deja la compresión.
 // 6. Coloca cada frame en una celda del mismo tamaño, centrado y con los pies abajo.
 
 import sharp from "sharp";
@@ -28,12 +31,13 @@ const LAYOUT = [
 ];
 
 const CONTENT_T = 40; // brillo mínimo para contar como contenido
-const BG_T = 28; // brillo máximo para que el relleno lo considere fondo
+const BG_T = 45; // brillo máximo para que el relleno lo considere fondo (incluye el halo oscuro)
 const DILATE = 4; // radio de unión de componentes
 const MIN_SIZE = 50; // ancho y alto mínimos de un frame
 const PAD = 4;
 
-const { data, info } = await sharp(SRC).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+// Un enfoque suave compensa lo borroso del original.
+const { data, info } = await sharp(SRC).sharpen({ sigma: 0.7, m1: 0.6, m2: 1.2 }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 const W = info.width, H = info.height;
 const lum = (i) => Math.max(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]);
 
@@ -131,29 +135,115 @@ function cutFrame(f) {
     if (y > 0) push(x, y - 1);
     if (y < h - 1) push(x, y + 1);
   }
+  // Huecos cerrados de fondo negro puro (p. ej. entre los peldaños de la
+  // escalera): el relleno desde los bordes no llega, así que se buscan aparte.
+  holes(bg, w, h, (x, y) => lum((y + y0) * W + (x + x0)) < 16, 30);
+
+  // Máscara del conejo: lo que no es fondo y pertenece a este frame.
+  let fg = new Uint8Array(w * h);
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
-      const gi = (y + y0) * W + (x + x0);
       const k = y * w + x;
-      // Solo píxeles que pertenecen a este frame (evita trozos de vecinos).
-      const mine = label[gi] === f.id;
-      if (bg[k] || !mine) continue;
-      out[k * 4] = data[gi * 4];
-      out[k * 4 + 1] = data[gi * 4 + 1];
-      out[k * 4 + 2] = data[gi * 4 + 2];
-      // Borde suave: los píxeles de fondo junto al contorno quedan semitransparentes.
-      const l = lum(gi);
-      out[k * 4 + 3] = l < BG_T * 2 && touchesBg(bg, w, h, x, y) ? Math.round((l / (BG_T * 2)) * 255) : 255;
+      fg[k] = !bg[k] && label[(y + y0) * W + (x + x0)] === f.id ? 1 : 0;
+    }
+  // Apertura morfológica (erosión + dilatación): quita puntitos sueltos y
+  // pelusas de 1 px que dejaba la compresión del original.
+  fg = dilate(erode(fg, w, h), w, h);
+  fg = dropSpecks(fg, w, h, 12);
+
+  // Contorno uniforme de 1 px color tinta alrededor de la máscara, con borde
+  // antialias (alfa difuminado). Así el borde es limpio en vez de punteado.
+  const outer = dilate(fg, w, h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const k = y * w + x;
+      const gi = (y + y0) * W + (x + x0);
+      let a;
+      if (fg[k]) {
+        a = 255;
+        out[k * 4] = data[gi * 4];
+        out[k * 4 + 1] = data[gi * 4 + 1];
+        out[k * 4 + 2] = data[gi * 4 + 2];
+      } else {
+        a = Math.round(255 * blur3(outer, w, h, x, y));
+        if (outer[k]) a = Math.max(a, 200);
+        out[k * 4] = INK[0];
+        out[k * 4 + 1] = INK[1];
+        out[k * 4 + 2] = INK[2];
+      }
+      out[k * 4 + 3] = a;
     }
   return { buf: out, w, h };
 }
-function touchesBg(bg, w, h, x, y) {
+
+const INK = [26, 24, 56]; // azul tinta del contorno original
+
+function erode(m, w, h) {
+  const o = new Uint8Array(w * h);
+  for (let y = 1; y < h - 1; y++)
+    for (let x = 1; x < w - 1; x++) {
+      const k = y * w + x;
+      o[k] = m[k] && m[k - 1] && m[k + 1] && m[k - w] && m[k + w] ? 1 : 0;
+    }
+  return o;
+}
+function dilate(m, w, h) {
+  const o = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const k = y * w + x;
+      o[k] = m[k] || (x > 0 && m[k - 1]) || (x < w - 1 && m[k + 1]) || (y > 0 && m[k - w]) || (y < h - 1 && m[k + w]) ? 1 : 0;
+    }
+  return o;
+}
+function holes(bg, w, h, isDark, minArea) {
+  const seen = new Uint8Array(w * h);
+  for (let s = 0; s < w * h; s++) {
+    if (bg[s] || seen[s] || !isDark(s % w, (s / w) | 0)) continue;
+    const comp = [s];
+    seen[s] = 1;
+    for (let i = 0; i < comp.length; i++) {
+      const p = comp[i], x = p % w, y = (p / w) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const q = ny * w + nx;
+        if (!bg[q] && !seen[q] && isDark(nx, ny)) { seen[q] = 1; comp.push(q); }
+      }
+    }
+    if (comp.length >= minArea) for (const p of comp) bg[p] = 1;
+  }
+}
+function dropSpecks(m, w, h, minArea) {
+  const seen = new Uint8Array(w * h);
+  for (let s = 0; s < w * h; s++) {
+    if (!m[s] || seen[s]) continue;
+    const comp = [s];
+    seen[s] = 1;
+    for (let i = 0; i < comp.length; i++) {
+      const p = comp[i], x = p % w, y = (p / w) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const q = ny * w + nx;
+        if (m[q] && !seen[q]) { seen[q] = 1; comp.push(q); }
+      }
+    }
+    if (comp.length < minArea) for (const p of comp) m[p] = 0;
+  }
+  return m;
+}
+// Desenfoque 3x3 (pesos 1-2-1) de una máscara binaria, en [0, 1].
+function blur3(m, w, h, x, y) {
+  let s = 0, t = 0;
   for (let dy = -1; dy <= 1; dy++)
     for (let dx = -1; dx <= 1; dx++) {
+      const wt = (dx ? 1 : 2) * (dy ? 1 : 2);
       const nx = x + dx, ny = y + dy;
-      if (nx >= 0 && ny >= 0 && nx < w && ny < h && bg[ny * w + nx]) return true;
+      t += wt;
+      if (nx >= 0 && ny >= 0 && nx < w && ny < h && m[ny * w + nx]) s += wt;
     }
-  return false;
+  return s / t;
 }
 
 // Guardar el id de componente de cada frame para filtrar vecinos.
