@@ -107,9 +107,9 @@
     ]
   },
   "burrow": {
-    "frameWidth": 278,
+    "frameWidth": 280,
     "frameHeight": 153,
-    "bunnyOffsetIn": -92,
-    "bunnyOffsetOut": 93
+    "bunnyOffsetIn": -91,
+    "bunnyOffsetOut": 94
   }
 }

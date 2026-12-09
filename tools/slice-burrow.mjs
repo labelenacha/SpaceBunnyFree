@@ -11,23 +11,26 @@ import sharp from "sharp";
 import fs from "node:fs";
 import path from "node:path";
 
-const SRC = "assets/burrow.png";
+// Hoja escalada 4x con Real-ESRGAN (realesrgan-x4plus-anime) desde assets/burrow.png:
+// los frames ahora se reducen en vez de ampliarse, así salen nítidos.
+const UP = 4;
+const SRC = "assets/burrow@4x.png";
 const OUT = "public/sprites";
 const DEBUG = "tools/debug";
 
 // Cuadrícula medida en la hoja (bordes de las esquinas de cada celda).
-const COL_L = [41, 168, 295, 423, 550, 677, 803, 930, 1057, 1184];
-const COL_R = [158, 285, 412, 539, 666, 793, 920, 1047, 1174, 1301];
-const ROW_T = [97, 233, 369, 505, 641];
-const ROW_B = [193, 329, 464, 600, 736];
-const INSET = 3; // px hacia dentro para no tocar las esquinas
+const COL_L = [41, 168, 295, 423, 550, 677, 803, 930, 1057, 1184].map((v) => v * UP);
+const COL_R = [158, 285, 412, 539, 666, 793, 920, 1047, 1174, 1301].map((v) => v * UP);
+const ROW_T = [97, 233, 369, 505, 641].map((v) => v * UP);
+const ROW_B = [193, 329, 464, 600, 736].map((v) => v * UP);
+const INSET = 3 * UP; // px hacia dentro para no tocar las esquinas
 
 const BG = [14, 18, 26];
 const BG_DIST = 20; // fondo "puro"
 const GLOW_DIST = 60; // hasta aquí puede llegar el resplandor cian del portal
 const INK = [26, 24, 56];
 
-const { data, info } = await sharp(SRC).sharpen({ sigma: 0.6, m1: 0.5, m2: 1 }).raw().toBuffer({ resolveWithObject: true });
+const { data, info } = await sharp(SRC).raw().toBuffer({ resolveWithObject: true });
 const W = info.width, C = info.channels;
 const px = (x, y) => (y * W + x) * C;
 const bgDist = (i) => Math.max(Math.abs(data[i] - BG[0]), Math.abs(data[i + 1] - BG[1]), Math.abs(data[i + 2] - BG[2]));
@@ -113,8 +116,10 @@ function cut(x0, x1, y0, y1) {
   for (let k = 0; k < w * h; k++) fg[k] = bg[k] ? 0 : 1;
   // Puntitos sueltos fuera; el número de la esquina superior izquierda, fuera.
   for (const c of components(fg, w, h))
-    if (c.pixels.length < 6 || (c.x1 < 24 && c.y1 < 20)) for (const p of c.pixels) fg[p] = 0;
-  const outer = dilate(fg, w, h);
+    if (c.pixels.length < 6 * UP * UP || (c.x1 < 24 * UP && c.y1 < 20 * UP)) for (const p of c.pixels) fg[p] = 0;
+  // Contorno tinta de ~1 px de la hoja original (UP px aquí).
+  let outer = fg;
+  for (let n = 0; n < UP; n++) outer = dilate(outer, w, h);
   const out = Buffer.alloc(w * h * 4);
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
@@ -151,12 +156,12 @@ function craterCenter(f) {
   // haber también los pies del conejo: se queda con el tramo más ancho.
   const by = bottom(f);
   const col = new Array(f.w).fill(false);
-  for (let y = by - 5; y <= by; y++)
+  for (let y = by - 5 * UP; y <= by; y++)
     for (let x = 0; x < f.w; x++) if (f.fg[y * f.w + x]) col[x] = true;
   let best = [0, 0], start = -1, gap = 0;
   for (let x = 0; x <= f.w; x++) {
     if (x < f.w && col[x]) { if (start < 0) start = x; gap = 0; continue; }
-    if (start >= 0 && ++gap > 3) {
+    if (start >= 0 && ++gap > 3 * UP) {
       const end = x - gap + 1;
       if (end - start > best[1] - best[0]) best = [start, end];
       start = -1; gap = 0;
@@ -170,9 +175,9 @@ function craterCenter(f) {
       const k = y * f.w + x, r = f.buf[k * 4], g = f.buf[k * 4 + 1], b = f.buf[k * 4 + 2];
       hole[k] = f.buf[k * 4 + 3] === 255 && r >= 30 && r <= 90 && Math.abs(r - g) < 12 && b - r >= 12 && b - r <= 34 ? 1 : 0;
     }
-  hole = erode(erode(hole, f.w, f.h), f.w, f.h);
+  for (let n = 0; n < 2 * UP; n++) hole = erode(hole, f.w, f.h);
   const big = components(hole, f.w, f.h).sort((a, b) => b.pixels.length - a.pixels.length)[0];
-  if (big && big.pixels.length >= 40) return (big.x0 + big.x1) / 2;
+  if (big && big.pixels.length >= 40 * UP * UP) return (big.x0 + big.x1) / 2;
   return craterByColumns(f);
 }
 function craterByColumns(f) {
@@ -181,7 +186,7 @@ function craterByColumns(f) {
     for (let x = 0; x < f.w; x++) if (isCraterGray(f, y * f.w + x)) col[x]++;
   let best = [0, 0], start = -1;
   for (let x = 0; x <= f.w; x++) {
-    const on = x < f.w && col[x] >= 2;
+    const on = x < f.w && col[x] >= 2 * UP;
     if (on && start < 0) start = x;
     if (!on && start >= 0) { if (x - start > best[1] - best[0]) best = [start, x]; start = -1; }
   }
@@ -195,8 +200,8 @@ function bottom(f) {
 /** Caja del conejo cuando está fuera del cráter (side -1 izquierda, 1 derecha): centro x y alto. */
 function bunnyBox(f, side) {
   let x0 = f.w, x1 = 0, y0 = f.h, y1 = 0;
-  // En el primer y el último frame el cráter mide ~35 px de medio ancho: lo que queda más allá es el conejo.
-  const a = side < 0 ? 0 : Math.ceil(f.cx + 38), b = side < 0 ? Math.floor(f.cx - 38) : f.w;
+  // En el primer y el último frame el cráter mide ~35 px (de la hoja original) de medio ancho: lo que queda más allá es el conejo.
+  const a = side < 0 ? 0 : Math.ceil(f.cx + 38 * UP), b = side < 0 ? Math.floor(f.cx - 38 * UP) : f.w;
   for (let y = 0; y < f.h; y++)
     for (let x = a; x < b; x++)
       if (f.fg[y * f.w + x]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
