@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" alt="Space Bunny Free" width="256"></p>
+
 # SpaceBunny 🐰🚀
 
 Mascota de escritorio: un conejo astronauta que vive encima de tus ventanas.
@@ -33,8 +35,8 @@ npm run tauri build    # ejecutable + instalador en src-tauri/target/release
 ## Sprites
 
 `assets/spritesheet.webp` es la hoja original. `npm run sprites` la recorta en
-frames con fondo transparente en `public/sprites/` (más `manifest.json`), y
-genera `assets/icon-source.png` para el icono (`npx tauri icon assets/icon-source.png`).
+frames con fondo transparente en `public/sprites/` (más `manifest.json`).
+El icono de la app sale del logo: `npx tauri icon assets/logo.png`.
 El orden de las animaciones está en `LAYOUT` dentro de `tools/slice-sprites.mjs`.
 
 ## Estructura
