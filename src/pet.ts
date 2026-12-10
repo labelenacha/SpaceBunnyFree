@@ -32,7 +32,7 @@ export const FREQUENCIES: { id: Frequency; label: string; chance: number }[] = [
 type State =
   | "idle" | "wave" | "walk" | "drag" | "fall" | "land" | "react"
   | "jump" | "attack" | "climb" | "jetpack" | "crouch" | "crawl"
-  | "burrowIn" | "hidden" | "burrowOut";
+  | "burrowIn" | "hidden" | "burrowOut" | "dizzy";
 
 // Madriguera (hoja de 50 frames, burrow_0..burrow_49 = frames 1..50 de la hoja):
 // entrar = frames 1-26 (acercarse, lanzarse, bajar, portal), escondido = frame 28
@@ -55,6 +55,20 @@ const CROSSFADE = 0.14; // s de fundido entre una animación y la siguiente
 const TURN_TIME = 0.16; // s que tarda en darse la vuelta
 const EASE_TIME = 0.45; // s para arrancar / frenar al caminar
 
+// Lanzamiento con impulso: sacudirlo rápido mientras lo arrastras acumula carga
+// (0..1), y al soltarlo sale disparado con más fuerza.
+const CHARGE_SPEED = 900; // px/s de ratón a partir de los cuales se empieza a cargar
+const CHARGE_RATE = 2.2; // cuánto carga por segundo a velocidad alta
+const CHARGE_DECAY = 0.7; // cuánto se descarga por segundo si lo mueves lento
+const CHARGE_BOOST = 1.6; // con la carga llena, la velocidad de lanzamiento se multiplica por 1 + esto
+const CHARGE_MIN_THROW = 2600; // con la carga llena, sale al menos a esta velocidad
+const MAX_THROW = 5200; // px/s
+const THROW_WINDOW = 90; // ms de movimiento del ratón que cuentan para la velocidad al soltar
+const WALL_BOUNCE = 0.6; // fracción de velocidad que conserva al rebotar en un borde
+const HARD_HIT = 1700; // px/s: un choque más fuerte que esto lo deja mareado
+const FLOOR_BOUNCE_MIN = 1500; // px/s: si cae más rápido que esto, rebota en el suelo
+
+type Burst = { x: number; y: number; nx: number; ny: number; t: number; power: number };
 // Animación inicial de cada estado: qué frames usa (nombre_índice) y a cuántos fps.
 // Las actividades con fases cambian de frames sobre la marcha (ver update()).
 const ANIMS: Record<State, { frames: string[]; fps: number }> = {
@@ -74,6 +88,7 @@ const ANIMS: Record<State, { frames: string[]; fps: number }> = {
   burrowIn: { frames: BURROW_IN, fps: BURROW_FPS },
   hidden: { frames: BURROW_HIDDEN, fps: 1 },
   burrowOut: { frames: BURROW_OUT, fps: BURROW_FPS },
+  dizzy: { frames: ["fall_1"], fps: 1 },
 };
 
 // Escalera: posición de los largueros respecto al centro del sprite de escalar
@@ -134,7 +149,15 @@ export class Pet {
   private downAt = { x: 0, y: 0 };
   private lastPointer = { x: 0, y: 0, t: 0 };
   private pointerVx = 0;
+  private pointerVy = 0;
+  private pointerSpeed = 0; // rapidez del recorrido del ratón, para cargar el impulso
   private moved = false;
+  private trail: { x: number; y: number; t: number }[] = []; // últimas posiciones del ratón
+  private charge = 0; // impulso acumulado al sacudirlo (0..1)
+  private thrown = false; // vuela porque lo lanzaron (rebota en los bordes)
+  private hardestHit = 0; // choque más fuerte de este vuelo, para marearse al caer
+  private bursts: Burst[] = []; // destellos de los choques
+  private shake = 0; // temblor tras un golpe fuerte
 
   // Actividades
   private chance = 0.35;
@@ -274,7 +297,8 @@ export class Pet {
         this.squash.kick(-0.18);
         break;
       case "drag": this.squash.kick(0.15); this.cleanup(); break; // se estira al levantarlo
-      case "fall": this.vy = 0; break;
+      case "fall": if (!this.thrown) this.vy = 0; break; // lanzado: conserva la velocidad
+      case "dizzy": this.timer = 2.2; this.squash.kick(-0.25); break;
 
       // Saltar: se agacha un instante (jump_0) y luego sale disparado hacia arriba.
       case "jump":
@@ -369,6 +393,14 @@ export class Pet {
       case "crouch":
         if ((this.timer -= dt) <= 0) this.setState("idle");
         break;
+      case "dizzy":
+        // Tambaleo de mareo que se va calmando.
+        this.tilt = Math.sin(this.clock * 7) * 0.16 * clamp(this.timer / 1.2, 0.3, 1);
+        if ((this.timer -= dt) <= 0) {
+          this.tilt = 0;
+          this.setState("idle");
+        }
+        break;
       case "walk": {
         // Acelera al empezar y frena al terminar, en vez de arrancar en seco.
         const ease = smooth(clamp(this.stateTime / EASE_TIME, 0, 1)) * smooth(clamp(this.timer / EASE_TIME, 0, 1));
@@ -377,19 +409,39 @@ export class Pet {
         if ((this.timer -= dt) <= 0) this.setState("idle");
         break;
       }
-      case "fall":
+      case "fall": {
         this.vy += GRAVITY * dt;
         this.y += this.vy * dt;
         this.x += this.vx * dt;
-        this.vx *= Math.pow(0.4, dt); // rozamiento con el aire
+        this.vx *= Math.pow(this.thrown ? 0.75 : 0.4, dt); // rozamiento con el aire
+        // Rebota en los bordes de la pantalla; si va rápido, se estampa.
         if (this.x <= minX || this.x >= maxX) {
+          const side = this.x <= minX ? -1 : 1;
           this.x = clamp(this.x, minX, maxX);
-          this.vx *= -0.5; // rebota en los bordes de la pantalla
+          if (this.vx * side > 0) {
+            this.hitWall(Math.abs(this.vx), side, 0, this.x + side * this.frameW * 0.35, this.y - this.frameH * 0.5);
+            this.vx = -this.vx * (this.thrown ? WALL_BOUNCE : 0.5);
+          }
+        }
+        // Techo: la cabeza no puede salir por arriba.
+        const top = this.frameH;
+        if (this.y < top) {
+          this.y = top;
+          if (this.vy < 0) {
+            this.hitWall(-this.vy, 0, -1, this.x, 0);
+            this.vy = -this.vy * WALL_BOUNCE;
+          }
         }
         if (this.y >= ground) this.landed(ground);
         break;
-      case "drag":
+      }
+      case "drag": {
+        // Sacudirlo rápido carga el impulso; moverlo lento lo va descargando.
+        const speed = this.pointerSpeed;
+        if (speed > CHARGE_SPEED) this.charge = Math.min(1, this.charge + ((speed - CHARGE_SPEED) / 2000) * CHARGE_RATE * dt);
+        else this.charge = Math.max(0, this.charge - CHARGE_DECAY * dt);
         break;
+      }
 
       case "jump":
         if (this.phase === 0) {
@@ -526,6 +578,7 @@ export class Pet {
     }
 
     this.updateBolts(dt, width);
+    this.drawFx(dt);
     this.drawLadder(dt, ground);
     this.animate(dt);
   }
@@ -533,10 +586,89 @@ export class Pet {
   private landed(ground: number) {
     this.y = ground;
     const impact = this.vy;
+    // Lanzado con fuerza: rebota en el suelo en vez de quedarse.
+    if (this.thrown && impact > FLOOR_BOUNCE_MIN) {
+      this.hitWall(impact, 0, 1, this.x, ground);
+      this.vy = -impact * 0.38;
+      this.vx *= 0.7;
+      return;
+    }
     this.vx = 0;
     // Se aplasta al tocar el suelo, más cuanto más rápido cae.
     this.squash.kick(-clamp(impact / 4000, 0.08, 0.3));
-    this.setState(impact > 900 ? "land" : "idle");
+    const dizzy = this.thrown && this.hardestHit > HARD_HIT;
+    this.thrown = false;
+    this.hardestHit = 0;
+    this.setState(dizzy ? "dizzy" : impact > 900 ? "land" : "idle");
+  }
+
+  /** Choque contra un borde de la pantalla. (nx, ny) apunta hacia la pared. */
+  private hitWall(speed: number, nx: number, ny: number, x: number, y: number) {
+    if (speed < 250) return;
+    const power = clamp(speed / 3500, 0, 1);
+    this.hardestHit = Math.max(this.hardestHit, speed);
+    // Se aplasta contra la pared y se sacude, más cuanto más fuerte el golpe.
+    this.squash.kick(nx !== 0 ? 0.12 + power * 0.35 : -(0.12 + power * 0.35));
+    this.sway.kick(0, -nx * (1.5 + power * 6) + (Math.random() - 0.5) * power * 4);
+    this.shake = Math.max(this.shake, power * 0.35);
+    if (speed > 600) this.bursts.push({ x, y, nx, ny, t: 0, power });
+  }
+
+  /** Destellos de los choques, estelas de velocidad y estrellitas de mareo. */
+  private drawFx(dt: number) {
+    const g = this.fx;
+    // Destello: rayitas que salen de la pared hacia fuera y se desvanecen.
+    this.bursts = this.bursts.filter((b) => (b.t += dt) < 0.35);
+    for (const b of this.bursts) {
+      const k = b.t / 0.35;
+      const n = 5 + Math.round(b.power * 5);
+      const base = Math.atan2(-b.ny, -b.nx); // hacia fuera de la pared
+      for (let i = 0; i < n; i++) {
+        const a = base + ((i / (n - 1)) - 0.5) * Math.PI * 0.9;
+        const r0 = 10 + k * 40 * (0.6 + b.power), r1 = r0 + 14 + b.power * 22 * (1 - k);
+        g.moveTo(b.x + Math.cos(a) * r0, b.y + Math.sin(a) * r0)
+          .lineTo(b.x + Math.cos(a) * r1, b.y + Math.sin(a) * r1)
+          .stroke({ width: 3 + b.power * 3, color: 0xfff1a8, alpha: (1 - k) * 0.95, cap: "round" });
+      }
+    }
+    // Estela de velocidad cuando va volando rápido.
+    const speed = Math.hypot(this.vx, this.vy);
+    if (this.state === "fall" && this.thrown && speed > 1100) {
+      const ux = this.vx / speed, uy = this.vy / speed;
+      const len = clamp(speed / 30, 30, 140);
+      const cy = this.y - this.frameH * 0.5;
+      for (const off of [-22, 0, 22]) {
+        const px = -uy * off, py = ux * off;
+        const x0 = this.x + px - ux * 30, y0 = cy + py - uy * 30;
+        g.moveTo(x0, y0).lineTo(x0 - ux * len * (off === 0 ? 1 : 0.7), y0 - uy * len * (off === 0 ? 1 : 0.7))
+          .stroke({ width: 3, color: 0xffffff, alpha: 0.35, cap: "round" });
+      }
+    }
+    // Carga del impulso mientras lo sacudes: un aro que crece y brilla.
+    if (this.state === "drag" && this.charge > 0.05) {
+      const cy = this.y - this.frameH * 0.5;
+      const r = this.frameW * (0.42 + this.charge * 0.12) + Math.sin(this.clock * 30) * 2 * this.charge;
+      g.circle(this.x, cy, r).stroke({ width: 2 + this.charge * 4, color: 0x7fd8ff, alpha: 0.25 + this.charge * 0.5 });
+    }
+    // Estrellitas girando sobre la cabeza al marearse.
+    if (this.state === "dizzy") {
+      const hx = this.x - this.dir * this.frameW * 0.05, hy = this.y - this.frameH * 0.66; // sobre la cabeza (tumbado)
+      for (let i = 0; i < 3; i++) {
+        const a = this.clock * 5 + (i * Math.PI * 2) / 3;
+        const sx = hx + Math.cos(a) * 30, sy = hy + Math.sin(a) * 8;
+        this.star(sx, sy, 7, Math.sin(a) > 0 ? 1 : 0.55);
+      }
+    }
+  }
+
+  private star(x: number, y: number, r: number, alpha: number) {
+    const pts: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      const rr = i % 2 === 0 ? r : r * 0.45;
+      pts.push(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+    }
+    this.fx.poly(pts).fill({ color: 0xffe066, alpha }).stroke({ width: 1.5, color: 0x2a2840, alpha });
   }
 
   private updateBolts(dt: number, width: number) {
@@ -616,9 +748,18 @@ export class Pet {
     const bob = this.state === "walk" ? Math.abs(Math.sin(this.clock * Math.PI * 4)) * 1.5
       : this.state === "crawl" ? Math.abs(Math.sin(this.clock * 9)) * 2 : 0;
 
+    // Temblor: tras un golpe fuerte, o mientras acumula impulso.
+    this.shake = Math.max(0, this.shake - dt);
+    const tremble = this.shake * 40 + (this.state === "drag" ? this.charge * 3 : 0);
+    const jx = tremble ? (Math.random() - 0.5) * tremble : 0;
+    const jy = tremble ? (Math.random() - 0.5) * tremble : 0;
+
     // Posición en píxeles enteros para que el sprite no se vea borroso.
-    this.root.position.set(Math.round(this.x), Math.round(this.y - this.hop - bob + this.root.pivot.y));
-    this.pointerVx *= Math.pow(0.02, dt); // la velocidad del ratón se apaga si deja de moverse
+    this.root.position.set(Math.round(this.x + jx), Math.round(this.y - this.hop - bob + this.root.pivot.y + jy));
+    // La velocidad del ratón se apaga si deja de moverse.
+    this.pointerVx *= Math.pow(0.02, dt);
+    this.pointerVy *= Math.pow(0.02, dt);
+    this.pointerSpeed *= Math.pow(0.02, dt);
   }
 
   private onDown(x: number, y: number) {
@@ -627,7 +768,14 @@ export class Pet {
     if (this.state === "burrowIn" || this.state === "burrowOut") return;
     this.downAt = { x, y };
     this.lastPointer = { x, y, t: performance.now() };
+    this.trail = [{ ...this.lastPointer }];
     this.pointerVx = 0;
+    this.pointerVy = 0;
+    this.pointerSpeed = 0;
+    this.charge = 0;
+    this.thrown = false;
+    this.hardestHit = 0;
+    this.tilt = 0;
     this.moved = false;
     this.dragOffset = { x: this.x - x, y: this.y - y };
     this.setState("drag");
@@ -637,9 +785,19 @@ export class Pet {
   private onMove(x: number, y: number) {
     if (this.state !== "drag") return;
     const now = performance.now();
-    const dtm = Math.max(1, now - this.lastPointer.t) / 1000;
-    this.pointerVx = this.pointerVx * 0.7 + ((x - this.lastPointer.x) / dtm) * 0.3;
     this.lastPointer = { x, y, t: now };
+    this.trail.push({ x, y, t: now });
+    while (this.trail.length > 2 && now - this.trail[0].t > THROW_WINDOW) this.trail.shift();
+    // Velocidad del ratón medida sobre los últimos ms (no evento a evento, que da picos).
+    const first = this.trail[0];
+    const span = Math.max(now - first.t, 16) / 1000;
+    this.pointerVx = (x - first.x) / span;
+    this.pointerVy = (y - first.y) / span;
+    // Rapidez del recorrido (cuenta también el ir y volver al sacudirlo): carga el impulso.
+    let path = 0;
+    for (let i = 1; i < this.trail.length; i++)
+      path += Math.hypot(this.trail[i].x - this.trail[i - 1].x, this.trail[i].y - this.trail[i - 1].y);
+    this.pointerSpeed = path / span;
     if (Math.abs(x - this.downAt.x) > CLICK_SLOP || Math.abs(y - this.downAt.y) > CLICK_SLOP) this.moved = true;
     if (!this.moved) return;
     const { width, height } = this.bounds();
@@ -654,8 +812,33 @@ export class Pet {
       this.setState("react"); // clic: celebra
       return;
     }
-    // Al soltarlo conserva la inercia horizontal: se puede "lanzar".
-    this.vx = clamp(this.pointerVx, -1200, 1200);
+    // Velocidad del gesto al soltar: lo que recorrió el ratón en los últimos ms.
+    const now = performance.now();
+    const first = this.trail[0];
+    const span = (now - first.t) / 1000;
+    let vx = 0, vy = 0;
+    if (span > 0 && now - this.lastPointer.t < 120) { // si se quedó quieto antes de soltar, no hay lanzamiento
+      vx = (this.lastPointer.x - first.x) / Math.max(span, 0.016);
+      vy = (this.lastPointer.y - first.y) / Math.max(span, 0.016);
+    }
+    // El impulso acumulado multiplica la fuerza del lanzamiento.
+    let speed = Math.hypot(vx, vy);
+    if (speed > 1) {
+      let boosted = speed * (1 + CHARGE_BOOST * this.charge);
+      if (speed > 400) boosted = Math.max(boosted, CHARGE_MIN_THROW * this.charge);
+      boosted = Math.min(boosted, MAX_THROW);
+      vx *= boosted / speed;
+      vy *= boosted / speed;
+      speed = boosted;
+    }
+    this.vx = vx;
+    this.vy = vy;
+    this.thrown = speed > 300;
+    this.charge = 0;
+    // Lanzado a ras de suelo: que salga en un arco bajo en vez de quedarse pegado.
+    if (this.thrown && this.y >= this.bounds().height - 40 && this.vy > -300)
+      this.vy = -Math.max(350, Math.abs(this.vx) * 0.25);
+    if (this.thrown) this.squash.kick(0.12 + clamp(speed / MAX_THROW, 0, 1) * 0.2); // se estira al salir disparado
     this.setState("fall");
   }
 }
